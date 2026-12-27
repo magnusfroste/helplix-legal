@@ -535,6 +535,14 @@ function sqliteError(e, table) {
   if (/CHECK constraint failed/.test(m)) return new ApiError(400, '23514', `new row for relation "${table}" violates check constraint`, m);
   return e;
 }
+// A row's insert check, asked as Postgres asks it: of the row's values, before the row is in the
+// table. The values stand in for the table under its own name (and keep its rowid), so `user_id`
+// and `user_roles.user_id` are the new row's, while `FROM user_roles` in a subquery is the table.
+function checkBefore(auth, table, cols, row) {
+  const values = ['? AS rowid', ...cols.map((c) => `? AS ${q(c)}`)].join(', ');
+  return all(auth, `SELECT ${policy(table, 'insert', auth, 'check')} AS ok FROM (SELECT ${values}) AS ${q(table)}`,
+    [row._shipholm_rowid, ...cols.map((c) => row[c])])[0].ok ? true : false;
+}
 const rowidIn = (ids) => `rowid IN (${ids.map(() => '?').join(', ') || 'NULL'})`;
 
 function rest(req, res, url, body) {
@@ -598,11 +606,22 @@ function rest(req, res, url, body) {
             if (keys.every((k) => row[k] != null) && all(auth, `SELECT 1 FROM ${q(table)} WHERE ${keys.map((k) => `${q(k)} = ?`).join(' AND ')} AND NOT ${policy(table, 'update', auth)}`, keys.map((k) => row[k]))[0]) throw denied(table);
             sql += ` ON CONFLICT (${keys.map(q).join(', ')}) DO UPDATE SET ${cols.map((c) => `${q(c)} = excluded.${q(c)}`).join(', ') || 'rowid = rowid'}`;
           }
-          const got = all(auth, sql + ' RETURNING rowid AS id', Object.values(row));
-          out.push(...got.map((g) => g.id));
+          // Postgres checks a new row before it is written, so a check that looks in the same table
+          // (`EXISTS (SELECT … FROM user_roles …)` on user_roles) never sees the row it is checking.
+          // So: write it, read it back whole (defaults filled in), take it back out, check it as it
+          // was, and only then write exactly that row again.
+          db.exec('SAVEPOINT shipholm_check');
+          let got;
+          try { got = all(auth, sql + ' RETURNING rowid AS _shipholm_rowid, *', Object.values(row)); }
+          finally { db.exec('ROLLBACK TO shipholm_check'); db.exec('RELEASE shipholm_check'); }
+          for (const g of got) {
+            const cols = Object.keys(meta.cols).filter((c) => c in g);
+            if (!checkBefore(auth, table, cols, g)) throw denied(table);
+            let again = `INSERT INTO ${q(table)} (rowid, ${cols.map(q).join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`;
+            if (upsert === 'merge-duplicates') again += ` ON CONFLICT (${keys.map(q).join(', ')}) DO UPDATE SET ${cols.map((c) => `${q(c)} = excluded.${q(c)}`).join(', ')}`;
+            out.push(...all(auth, again + ' RETURNING rowid AS id', [g._shipholm_rowid, ...cols.map((c) => g[c])]).map((r) => r.id));
+          }
         }
-        const bad = all(auth, `SELECT count(*) AS n FROM ${q(table)} WHERE ${rowidIn(out)} AND NOT ${policy(table, 'insert', auth, 'check')}`, out)[0].n;
-        if (bad) throw denied(table);
         return out;
       });
       if (prefer.return !== 'representation') return send(res, 201);

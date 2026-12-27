@@ -29,14 +29,9 @@ export const policies = [
   { table: 'profiles', for: 'insert', check: 'auth_uid() = id' },
   { table: 'profiles', for: 'update', using: 'auth_uid() = id', check: 'auth_uid() = id' },
 
-  // Roles: users see their own, admins see and change all.
-  // server.mjs checks an insert after the row is written, so a plain admin check would see the
-  // row being inserted and let anyone make themselves admin. Leave that row out of the check,
-  // as Postgres does (its WITH CHECK never sees the row it is checking).
+  // Roles: users see their own, admins see and change all
   { table: 'user_roles', for: 'select', to: 'authenticated', using: `(auth_uid() = user_id) OR ${admin}` },
-  { table: 'user_roles', for: 'insert', check: "EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = auth_uid() AND r.role = 'admin' AND r.rowid <> user_roles.rowid)" },
-  { table: 'user_roles', for: 'update', using: admin },
-  { table: 'user_roles', for: 'delete', using: admin },
+  ...adminWrites('user_roles'),
 
   // Read by every signed-in user, written by admins
   { table: 'feature_flags', for: 'select', to: 'authenticated', using: 'true' },

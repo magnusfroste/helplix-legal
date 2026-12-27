@@ -6,6 +6,10 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 // Web Speech API types
+// Shipholm's own speech services, called from the page (see shipholm-transcribe, shipholm-voice)
+const SHIPHOLM_TRANSCRIBE = 'https://api.shipholm.com/transcribe';
+const SHIPHOLM_SPEAK = 'https://api.shipholm.com/speak';
+
 interface SpeechRecognitionEvent extends Event {
   results: SpeechRecognitionResultList;
   resultIndex: number;
@@ -54,6 +58,8 @@ export interface UseRealtimeVoiceOptions {
   useRealtimeSTT?: boolean;
   useStreamingTTS?: boolean;
   useBrowserSTT?: boolean;
+  useShipholmSTT?: boolean;
+  useShipholmTTS?: boolean;
   useGoogleSTT?: boolean;
   useOpenAISTT?: boolean;
   useSTTFallback?: boolean;
@@ -66,6 +72,8 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
     useRealtimeSTT = false,
     useStreamingTTS = false,
     useBrowserSTT = false,
+    useShipholmSTT = false,
+    useShipholmTTS = false,
     useGoogleSTT = false,
     useOpenAISTT = false,
     useSTTFallback = false,
@@ -79,7 +87,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
   const [audioLevel, setAudioLevel] = useState(0);
   const [isPreloaded, setIsPreloaded] = useState(false);
   const [realtimeTranscript, setRealtimeTranscript] = useState('');
-  const [activeSTTProvider, setActiveSTTProvider] = useState<'google' | 'openai' | 'elevenlabs' | 'browser' | 'realtime' | null>(null);
+  const [activeSTTProvider, setActiveSTTProvider] = useState<'shipholm' | 'google' | 'openai' | 'elevenlabs' | 'browser' | 'realtime' | null>(null);
   
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -178,9 +186,15 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
     // Reset active provider
     setActiveSTTProvider(null);
     
+    // Shipholm's speech to text: batch recording mode, sent from the page to Shipholm
+    if (useShipholmSTT) {
+      console.log('Starting Shipholm STT recording (batch mode)...');
+      setActiveSTTProvider('shipholm');
+    }
+
     // If using Google STT, use batch recording mode (similar to ElevenLabs)
     // but will send to Google Cloud endpoint
-    if (useGoogleSTT) {
+    else if (useGoogleSTT) {
       console.log('Starting Google STT recording (batch mode)...');
       setActiveSTTProvider('google');
       // Fall through to batch recording mode below
@@ -415,7 +429,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
       console.error('Error starting recording:', error);
       throw error;
     }
-  }, [useGoogleSTT, useOpenAISTT, useBrowserSTT, useRealtimeSTT, languageCode, realtimeScribe, onRealtimeTranscript]);
+  }, [useShipholmSTT, useGoogleSTT, useOpenAISTT, useBrowserSTT, useRealtimeSTT, languageCode, realtimeScribe, onRealtimeTranscript]);
 
   const stopRecording = useCallback(async (): Promise<string> => {
     // If using browser STT (Web Speech API)
@@ -515,13 +529,15 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
             console.log(`Trying ${provider} STT...`);
             const fd = new FormData();
             fd.append('audio', audioBlob, `recording.${extension}`);
+            const toShipholm = endpoint === SHIPHOLM_TRANSCRIBE;
             if (addLanguage) {
-              fd.append('language', languageCode);
+              fd.append('language', toShipholm ? languageCode.slice(0, 2) : languageCode);
             }
             
+            // Shipholm knows the app by the page's address: no key, and the user's token stays here
             const resp = await fetch(endpoint, {
               method: 'POST',
-              headers: {
+              headers: toShipholm ? {} : {
                 'apikey': SUPABASE_KEY,
                 'Authorization': `Bearer ${await getAccessToken()}`,
               },
@@ -539,7 +555,16 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
           };
           
           // Build fallback chain based on enabled providers
-          const providers: Array<{ endpoint: string; name: string; key: 'google' | 'openai' | 'elevenlabs'; addLanguage: boolean }> = [];
+          const providers: Array<{ endpoint: string; name: string; key: 'shipholm' | 'google' | 'openai' | 'elevenlabs'; addLanguage: boolean }> = [];
+
+          if (useShipholmSTT) {
+            providers.push({
+              endpoint: SHIPHOLM_TRANSCRIBE,
+              name: 'Shipholm',
+              key: 'shipholm',
+              addLanguage: true
+            });
+          }
 
           if (useGoogleSTT) {
             providers.push({
@@ -569,7 +594,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
 
           let transcriptionResult = '';
           let lastError: Error | null = null;
-          let successfulProvider: 'google' | 'openai' | 'elevenlabs' | null = null;
+          let successfulProvider: 'shipholm' | 'google' | 'openai' | 'elevenlabs' | null = null;
           
           for (const provider of providers) {
             try {
@@ -612,7 +637,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
       // Stop recording - this triggers ondataavailable with all data
       mediaRecorder.stop();
     });
-  }, [useGoogleSTT, useOpenAISTT, useBrowserSTT, useRealtimeSTT, useSTTFallback, languageCode, realtimeScribe]);
+  }, [useShipholmSTT, useGoogleSTT, useOpenAISTT, useBrowserSTT, useRealtimeSTT, useSTTFallback, languageCode, realtimeScribe]);
 
   const speak = useCallback(async (text: string): Promise<void> => {
     if (!text) return;
@@ -630,6 +655,24 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
+      }
+
+      // Shipholm reads Swedish aloud itself (no key, nothing kept); other languages stay on ElevenLabs
+      if (useShipholmTTS && languageCode.startsWith('sv')) {
+        const response = await fetch(SHIPHOLM_SPEAK, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text.slice(0, 3000), voice: 'nst' }),
+        });
+        if (!response.ok) throw new Error(`TTS failed with status ${response.status}`);
+        const audioUrl = URL.createObjectURL(await response.blob());
+        const audio = new Audio(audioUrl);
+        audioRef.current = audio;
+        const done = () => { setIsSpeaking(false); URL.revokeObjectURL(audioUrl); audioRef.current = null; };
+        audio.onended = done;
+        audio.onerror = done;
+        await audio.play();
+        return;
       }
 
       // Choose TTS endpoint based on flag and platform
@@ -778,7 +821,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions = {}) {
       setIsSpeaking(false);
       throw error;
     }
-  }, [useStreamingTTS]);
+  }, [useStreamingTTS, useShipholmTTS, languageCode]);
 
   const stopSpeaking = useCallback(() => {
     if (audioRef.current) {
