@@ -21,7 +21,7 @@ serve(async (req) => {
   if (!caller) return unauthorized(corsHeaders);
 
   try {
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
+    const OPENAI_API_KEY = (Deno.env.get("OPENAI_STT_API_KEY") ?? Deno.env.get("OPENAI_API_KEY"));
     if (!OPENAI_API_KEY) {
       console.error("OPENAI_API_KEY is not configured");
       return new Response(

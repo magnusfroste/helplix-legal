@@ -13,7 +13,7 @@ import type { ConversationPhase } from '@/types/phases';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useAIConfig } from '@/hooks/useAIConfig';
 
-export type STTProvider = 'google' | 'openai' | 'elevenlabs' | 'browser' | 'realtime' | null;
+export type STTProvider = 'shipholm' | 'google' | 'openai' | 'elevenlabs' | 'browser' | 'realtime' | null;
 
 interface DictaphoneScreenProps {
   status: ConversationStatus;
@@ -90,6 +90,7 @@ export const DictaphoneScreen = memo(function DictaphoneScreen({
   // Get STT provider display name
   const getSTTProviderLabel = (provider: STTProvider): string => {
     switch (provider) {
+      case 'shipholm': return 'Shipholm';
       case 'google': return 'Google';
       case 'openai': return 'OpenAI';
       case 'elevenlabs': return 'ElevenLabs';

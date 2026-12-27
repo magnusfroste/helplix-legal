@@ -23,6 +23,9 @@ export function useConversation({ settings, userId }: UseConversationOptions) {
   const useGoogleSTT = getFlag('google_stt');
   const useOpenAISTT = getFlag('openai_stt');
   const useSTTFallback = getFlag('stt_fallback');
+  // Shipholm's own speech services; these flags exist only in the Shipholm database
+  const useShipholmSTT = getFlag('shipholm_stt');
+  const useShipholmTTS = getFlag('shipholm_tts');
   
   // Analysis depth state - user's choice for this session
   const [analysisDepth, setAnalysisDepth] = useState<AnalysisDepth | null>(null);
@@ -66,13 +69,15 @@ export function useConversation({ settings, userId }: UseConversationOptions) {
   // Phase and quality tracking
   const phaseTracking = usePhaseTracking();
 
-  // Voice service - STT priority: Google > OpenAI > Browser > Realtime (ElevenLabs)
+  // Voice service - STT priority: Shipholm > Google > OpenAI > Browser > Realtime (ElevenLabs)
   const voice = useRealtimeVoice({
-    useRealtimeSTT: !useGoogleSTT && !useOpenAISTT && !useBrowserSTT && useRealtimeSTT,
+    useRealtimeSTT: !useShipholmSTT && !useGoogleSTT && !useOpenAISTT && !useBrowserSTT && useRealtimeSTT,
     useStreamingTTS: useStreamingTTS,
-    useBrowserSTT: !useGoogleSTT && !useOpenAISTT && useBrowserSTT,
-    useGoogleSTT: useGoogleSTT,
-    useOpenAISTT: !useGoogleSTT && useOpenAISTT,
+    useBrowserSTT: !useShipholmSTT && !useGoogleSTT && !useOpenAISTT && useBrowserSTT,
+    useShipholmSTT: useShipholmSTT,
+    useShipholmTTS: useShipholmTTS,
+    useGoogleSTT: !useShipholmSTT && useGoogleSTT,
+    useOpenAISTT: !useShipholmSTT && !useGoogleSTT && useOpenAISTT,
     useSTTFallback: useSTTFallback,
     languageCode: settings.country ? getLanguageCodeForCountry(settings.country) : 'sv-SE',
     onRealtimeTranscript: (text) => setRealtimeTranscriptText(text),
